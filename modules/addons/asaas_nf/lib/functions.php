@@ -1358,6 +1358,44 @@ function asaas_nf_hook_daily_sync_status($vars)
     return true;
 }
 
+function asaas_nf_mark_invoice_issued_manually($invoiceId)
+{
+    if (empty($invoiceId)) {
+        return array('status' => 'error', 'message' => 'Informe a fatura para registrar a NF emitida manualmente.');
+    }
+
+    $invoiceId = (int) $invoiceId;
+    if (!asaas_nf_acquire_lock($invoiceId)) {
+        return array('status' => 'warning', 'message' => 'Fatura #' . $invoiceId . ': há outra operação de NF em andamento.');
+    }
+
+    try {
+        $invoice = Capsule::table('tblinvoices')->where('id', $invoiceId)->first();
+        if (!$invoice) {
+            return array('status' => 'error', 'message' => 'Fatura não localizada.');
+        }
+
+        $existingNotes = trim((string) ($invoice->notes ?? ''));
+        if (stripos($existingNotes, 'Asaas NF') !== false) {
+            return array('status' => 'warning', 'message' => 'Fatura #' . $invoiceId . ': já possui um registro de NF.');
+        }
+
+        $noteText = '[Asaas NF] Nota fiscal emitida manualmente em ' . date('d/m/Y H:i:s');
+        $newNotes = $existingNotes !== '' ? $existingNotes . PHP_EOL . $noteText : $noteText;
+        Capsule::table('tblinvoices')->where('id', $invoiceId)->update(array('notes' => $newNotes));
+
+        if (function_exists('logActivity')) {
+            logActivity('Asaas NF: fatura #' . $invoiceId . ' marcada como emitida manualmente.');
+        }
+
+        return array('status' => 'success', 'message' => 'Fatura #' . $invoiceId . ': NF registrada como emitida manualmente.');
+    } catch (\Exception $e) {
+        return array('status' => 'error', 'message' => 'Não foi possível registrar a NF manualmente: ' . $e->getMessage());
+    } finally {
+        asaas_nf_release_lock($invoiceId);
+    }
+}
+
 function asaas_nf_reset_nf_state($invoiceId)
 {
     if (empty($invoiceId)) {

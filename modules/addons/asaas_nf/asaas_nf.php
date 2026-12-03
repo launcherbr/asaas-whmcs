@@ -221,6 +221,9 @@ function asaas_nf_output($vars)
     if ($action === 'emit_nf') {
         $invoiceId = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
         $result = asaas_nf_emit_invoice($invoiceId, $vars);
+    } elseif ($action === 'mark_nf_issued_manually') {
+        $invoiceId = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
+        $result = asaas_nf_mark_invoice_issued_manually($invoiceId);
     } elseif ($action === 'sync_nf_status') {
         $invoiceId = isset($_POST['invoice_id']) ? (int) $_POST['invoice_id'] : 0;
         $result = asaas_nf_sync_invoice_status($invoiceId, $vars);
@@ -510,6 +513,7 @@ function asaas_nf_output($vars)
         $notes = trim((string) ($invoice->notes ?? ''));
         $nfStatus = asaas_nf_get_status_badge($notes);
         $hasNfRecord = stripos($notes, 'asaas nf') !== false;
+        $isManuallyIssued = stripos($notes, 'emitida manualmente') !== false;
         $status = (string) $invoice->status;
         $statusLabel = $statusLabels[$status] ?? array($status, 'default');
         $clientName = trim((string) ($invoice->firstname ?? '') . ' ' . (string) ($invoice->lastname ?? ''));
@@ -525,17 +529,26 @@ function asaas_nf_output($vars)
         echo '<td><span class="label label-' . $statusLabel[1] . '">' . htmlspecialchars($statusLabel[0]) . '</span></td>';
         echo '<td>' . $nfStatus . '</td>';
         echo '<td class="anf-actions">';
-        echo '<form method="post" action="">';
-        echo '<input type="hidden" name="action" value="emit_nf">';
-        echo '<input type="hidden" name="invoice_id" value="' . $invoiceId . '">';
-        echo '<button type="submit" class="btn btn-primary btn-xs" onclick="return confirm(\'Emitir NF da fatura #' . $invoiceId . '?\');">Emitir NF</button>';
-        echo '</form>';
-        if ($hasNfRecord) {
+        if (!$hasNfRecord) {
             echo '<form method="post" action="">';
-            echo '<input type="hidden" name="action" value="sync_nf_status">';
+            echo '<input type="hidden" name="action" value="emit_nf">';
             echo '<input type="hidden" name="invoice_id" value="' . $invoiceId . '">';
-            echo '<button type="submit" class="btn btn-default btn-xs" title="Consulta o status atual da NF no Asaas.">Atualizar status</button>';
+            echo '<button type="submit" class="btn btn-primary btn-xs" onclick="return confirm(\'Emitir NF da fatura #' . $invoiceId . '?\');">Emitir NF</button>';
             echo '</form>';
+            echo '<form method="post" action="">';
+            echo '<input type="hidden" name="action" value="mark_nf_issued_manually">';
+            echo '<input type="hidden" name="invoice_id" value="' . $invoiceId . '">';
+            echo '<button type="submit" class="btn btn-default btn-xs" title="Registra uma NF emitida fora do Asaas, sem chamar a API." onclick="return confirm(\'Marcar a NF da fatura #' . $invoiceId . ' como emitida manualmente? Nenhuma chamada será feita ao Asaas.\');">Marcar emitida</button>';
+            echo '</form>';
+        }
+        if ($hasNfRecord) {
+            if (!$isManuallyIssued) {
+                echo '<form method="post" action="">';
+                echo '<input type="hidden" name="action" value="sync_nf_status">';
+                echo '<input type="hidden" name="invoice_id" value="' . $invoiceId . '">';
+                echo '<button type="submit" class="btn btn-default btn-xs" title="Consulta o status atual da NF no Asaas.">Atualizar status</button>';
+                echo '</form>';
+            }
             echo '<form method="post" action="">';
             echo '<input type="hidden" name="action" value="reset_nf_state">';
             echo '<input type="hidden" name="invoice_id" value="' . $invoiceId . '">';

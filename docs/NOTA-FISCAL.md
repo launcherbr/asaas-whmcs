@@ -140,6 +140,7 @@ Menu **Addons → Asaas NF**:
 
 - **Aplicar filtro:** apenas filtra a lista (status da fatura, pendentes/emitidas, quantidade). Não emite nada.
 - **Emitir NF agora:** emite a nota de uma fatura, com confirmação.
+- **Marcar emitida:** registra que a nota foi emitida fora do Asaas, sem chamar a API. A fatura passa a exibir **NF emitida** e fica protegida contra emissão duplicada pelo addon.
 - **Emitir NF selecionadas:** emite as faturas marcadas na lista.
 - **Emitir NF em lote (filtro):** emite todas as faturas do filtro atual, até o limite escolhido, após confirmação. Faturas canceladas, rascunho, reembolsadas ou em cobrança são ignoradas.
 - **Resetar NF:** limpa o registro da nota **somente no WHMCS**. A nota no Asaas não é cancelada, e o addon continua bloqueando nova emissão enquanto houver nota ativa no Asaas para a fatura.

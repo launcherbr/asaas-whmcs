@@ -188,8 +188,8 @@ Outros eventos enviados pelo Asaas são aceitos e apenas registrados no log do g
 - as autorizações ficam na tabela `mod_asaas_pix_automatico`, criada no primeiro uso
 
 ### Emissão de NF
-- a nota fiscal pode ser emitida manualmente pelo addon
-- ou automaticamente conforme a configuração do módulo
+- a nota fiscal pode ser emitida manualmente pelo addon ou marcada como emitida quando foi gerada fora do Asaas
+- também pode ser emitida automaticamente, conforme a configuração do módulo
 - o gatilho pode ser na geração da cobrança, no vencimento (cron diário) ou no pagamento
 - antes de enviar, o addon verifica no Asaas se a fatura já tem nota ativa
 - a descrição da nota traz os itens da fatura; o nome do serviço municipal é sempre fixo
