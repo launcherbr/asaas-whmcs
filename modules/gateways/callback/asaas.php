@@ -146,6 +146,42 @@ function asaasAppendInvoiceNote($invoiceId, $message)
     Capsule::table('tblinvoices')->where('id', (int) $invoiceId)->update(['notes' => $notes !== '' ? $notes . PHP_EOL . $message : $message]);
 }
 
+function asaasFindInvoiceForSubscriptionPayment($payment)
+{
+    $subscriptionId = (string) ($payment->subscription ?? '');
+    $dueDate = (string) ($payment->dueDate ?? '');
+    $amount = (float) ($payment->value ?? 0);
+    if ($subscriptionId === '' || $dueDate === '') {
+        return null;
+    }
+
+    try {
+        $invoices = Capsule::table('tblinvoices as inv')
+            ->join('tblinvoiceitems as item', 'item.invoiceid', '=', 'inv.id')
+            ->join('tblhosting as hosting', 'hosting.id', '=', 'item.relid')
+            ->where('hosting.subscriptionid', $subscriptionId)
+            ->where('item.type', 'Hosting')
+            ->where('inv.status', 'Unpaid')
+            ->where('inv.paymentmethod', 'asaas')
+            ->where('inv.duedate', $dueDate)
+            ->select('inv.id', 'inv.total')
+            ->distinct()
+            ->get();
+    } catch (\Exception $e) {
+        logTransaction('asaas', array('subscriptionId' => $subscriptionId, 'error' => $e->getMessage()), 'Erro Consulta Fatura da Assinatura');
+        return null;
+    }
+
+    $matches = array();
+    foreach ($invoices as $invoice) {
+        if (abs((float) $invoice->total - $amount) < 0.01) {
+            $matches[] = (int) $invoice->id;
+        }
+    }
+
+    return count($matches) === 1 ? $matches[0] : null;
+}
+
 /**
  * Autorização ativada: o QR Code da primeira fatura foi pago. O pagamento imediato não traz
  * externalReference, então a baixa dessa fatura é feita aqui, pelo vínculo gravado na criação.
@@ -338,9 +374,25 @@ if ($invoiceObj && in_array($event, ['INVOICE_CREATED', 'INVOICE_SYNCHRONIZED', 
 
 // Cobranças criadas fora do WHMCS (ex.: Pix recebido direto na conta) não têm fatura.
 // Responde 200: um erro faz o Asaas reenviar e, após falhas seguidas, pausar a fila do webhook.
-if (empty($invoiceId)) {
-    logTransaction($gatewayParams['name'], $jsonPayload, 'Evento ignorado: sem externalReference de fatura do WHMCS');
-    die('Evento ignorado: sem fatura do WHMCS');
+$paymentEvents = array('PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED');
+if (in_array($event, $paymentEvents, true) && $payment && !empty($payment->subscription)) {
+    $referencedInvoice = ctype_digit((string) $invoiceId)
+        ? Capsule::table('tblinvoices')->where('id', (int) $invoiceId)->first()
+        : null;
+    $referenceMatches = $referencedInvoice
+        && $referencedInvoice->status === 'Unpaid'
+        && (string) $referencedInvoice->duedate === (string) ($payment->dueDate ?? '')
+        && abs((float) $referencedInvoice->total - $amount) < 0.01;
+
+    if (!$referenceMatches) {
+        $invoiceId = asaasFindInvoiceForSubscriptionPayment($payment);
+    }
+}
+
+if (empty($invoiceId) || !ctype_digit((string) $invoiceId)) {
+    logTransaction($gatewayParams['name'], array('event' => $event, 'paymentId' => $transactionId, 'externalReference' => $invoiceId), 'Evento ignorado: fatura do WHMCS não localizada');
+    echo 'Evento recebido sem fatura correspondente';
+    exit;
 }
 
 if ($transactionId && checkCbTransID($transactionId)) {
@@ -349,7 +401,7 @@ if ($transactionId && checkCbTransID($transactionId)) {
 
 $invoiceId = checkCbInvoiceID($invoiceId, $gatewayParams['name']);
 
-if (in_array($event, ['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED'])) {
+if (in_array($event, $paymentEvents, true)) {
     if (!$transactionId) {
         $transactionId = 'asaas-' . $invoiceId . '-' . time();
     }

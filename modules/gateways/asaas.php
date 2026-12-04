@@ -315,6 +315,165 @@ function asaas_find_active_subscription($apiUrl, $apiKey, $invoiceId)
     return null;
 }
 
+function asaas_invoice_hosting_ids($invoiceId)
+{
+    try {
+        $serviceIds = Capsule::table('tblinvoiceitems')
+            ->join('tblhosting', 'tblhosting.id', '=', 'tblinvoiceitems.relid')
+            ->where('tblinvoiceitems.invoiceid', (int) $invoiceId)
+            ->where('tblinvoiceitems.type', 'Hosting')
+            ->distinct()
+            ->pluck('tblhosting.id');
+    } catch (\Exception $e) {
+        logTransaction('asaas', array('invoiceId' => $invoiceId, 'error' => $e->getMessage()), 'Erro Consulta Serviços da Fatura');
+        return array();
+    }
+
+    $ids = array();
+    foreach ($serviceIds as $serviceId) {
+        $ids[] = (int) $serviceId;
+    }
+
+    return $ids;
+}
+
+function asaas_save_subscription_for_services($serviceIds, $subscriptionId)
+{
+    if (empty($serviceIds)) {
+        return true;
+    }
+
+    try {
+        Capsule::table('tblhosting')->whereIn('id', $serviceIds)->update(array('subscriptionid' => (string) $subscriptionId));
+        return true;
+    } catch (\Exception $e) {
+        logTransaction('asaas', array('serviceIds' => $serviceIds, 'subscriptionId' => $subscriptionId, 'error' => $e->getMessage()), 'Erro ao vincular assinatura Asaas ao serviço');
+        return false;
+    }
+}
+
+function asaas_find_subscription_payment($apiUrl, $apiKey, $subscriptionId, $dueDate, $amount)
+{
+    $result = asaas_api_get($apiUrl, $apiKey, '/payments?limit=100&subscription=' . urlencode((string) $subscriptionId));
+    if (!$result || empty($result->data)) {
+        return null;
+    }
+
+    $matches = array();
+    foreach ($result->data as $payment) {
+        if (!empty($payment->deleted)
+            || (string) ($payment->subscription ?? '') !== (string) $subscriptionId
+            || (string) ($payment->dueDate ?? '') !== (string) $dueDate
+            || abs((float) ($payment->value ?? 0) - (float) $amount) >= 0.01) {
+            continue;
+        }
+
+        if (in_array(strtoupper((string) ($payment->status ?? '')), array('PENDING', 'OVERDUE', 'RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'), true)) {
+            $matches[] = $payment;
+        }
+    }
+
+    return count($matches) === 1 ? $matches[0] : null;
+}
+
+function asaas_find_subscription_for_invoice($apiUrl, $apiKey, $customerId, $invoiceId, $serviceIds, $amount, $dueDate, $cycle)
+{
+    $storedIds = array();
+    $previousInvoiceIds = array();
+    if (!empty($serviceIds)) {
+        try {
+            $rows = Capsule::table('tblhosting')->whereIn('id', $serviceIds)->whereNotNull('subscriptionid')->where('subscriptionid', '!=', '')->distinct()->pluck('subscriptionid');
+            foreach ($rows as $storedId) {
+                $storedIds[(string) $storedId] = true;
+            }
+
+            $previousInvoiceIds = Capsule::table('tblinvoiceitems')
+                ->whereIn('relid', $serviceIds)
+                ->where('type', 'Hosting')
+                ->where('invoiceid', '!=', (int) $invoiceId)
+                ->distinct()
+                ->orderBy('invoiceid', 'desc')
+                ->pluck('invoiceid');
+        } catch (\Exception $e) {
+            logTransaction('asaas', array('serviceIds' => $serviceIds, 'error' => $e->getMessage()), 'Erro Consulta Assinatura do Serviço');
+            return array('error' => 'Não foi possível consultar o histórico de assinaturas deste serviço.');
+        }
+    }
+
+    if (count($storedIds) > 1) {
+        return array('error' => 'Os serviços desta fatura estão vinculados a assinaturas diferentes. Verifique a configuração antes de continuar.');
+    }
+
+    if (count($storedIds) === 1) {
+        $subscriptionId = key($storedIds);
+        $subscription = asaas_api_get($apiUrl, $apiKey, '/subscriptions/' . urlencode($subscriptionId));
+        if (!$subscription || empty($subscription->id)) {
+            return array('error' => 'Não foi possível validar no Asaas a assinatura já vinculada a este serviço.');
+        }
+        if (strtoupper((string) ($subscription->status ?? '')) === 'ACTIVE') {
+            return array('subscription' => $subscription, 'payment' => asaas_find_subscription_payment($apiUrl, $apiKey, $subscriptionId, $dueDate, $amount));
+        }
+
+        return array();
+    }
+
+    if (empty($serviceIds) || empty($previousInvoiceIds)) {
+        return array();
+    }
+
+    $result = asaas_api_get($apiUrl, $apiKey, '/subscriptions?limit=100&customer=' . urlencode((string) $customerId) . '&status=ACTIVE');
+    if (!$result) {
+        return array('error' => 'Não foi possível consultar as assinaturas do cliente no Asaas.');
+    }
+
+    $previousInvoiceReferences = array();
+    foreach ($previousInvoiceIds as $previousInvoiceId) {
+        $previousInvoiceReferences[(string) $previousInvoiceId] = true;
+    }
+
+    $matches = array();
+    foreach (($result->data ?? array()) as $subscription) {
+        if (empty($subscription->id) || !empty($subscription->deleted)
+            || strtoupper((string) ($subscription->status ?? '')) !== 'ACTIVE'
+            || (string) ($subscription->customer ?? '') !== (string) $customerId
+            || !isset($previousInvoiceReferences[(string) ($subscription->externalReference ?? '')])) {
+            continue;
+        }
+
+        if (strtoupper((string) ($subscription->cycle ?? '')) !== strtoupper((string) $cycle)
+            || abs((float) ($subscription->value ?? 0) - (float) $amount) >= 0.01) {
+            return array('error' => 'Foi encontrada uma assinatura ativa deste serviço com valor ou ciclo diferente da fatura. Verifique a assinatura no Asaas; nenhuma nova assinatura foi criada.');
+        }
+
+        $payment = asaas_find_subscription_payment($apiUrl, $apiKey, $subscription->id, $dueDate, $amount);
+        $matches[] = array(
+            'subscription' => $subscription,
+            'payment' => $payment,
+            'matchesDueDate' => (string) ($subscription->nextDueDate ?? '') === (string) $dueDate || (bool) $payment,
+        );
+    }
+
+    if (count($matches) > 1) {
+        $dueDateMatches = array();
+        foreach ($matches as $match) {
+            if ($match['matchesDueDate']) {
+                $dueDateMatches[] = $match;
+            }
+        }
+        if (count($dueDateMatches) === 1) {
+            return $dueDateMatches[0];
+        }
+        return array('error' => 'Há mais de uma assinatura Asaas vinculada ao histórico deste serviço. Nenhuma nova assinatura foi criada para evitar cobrança duplicada.');
+    }
+
+    if (count($matches) === 1) {
+        unset($matches[0]['matchesDueDate']);
+        return $matches[0];
+    }
+
+    return array();
+}
+
 function asaas_get_client_custom_field($clientId, $fieldName)
 {
     $fieldName = trim((string) $fieldName);
@@ -1013,13 +1172,58 @@ function asaas_link($params)
     $dueDate = asaas_resolve_due_date($invoiceId, $params['dueDays'] ?? 3);
 
     if ($isSubscription) {
+        $serviceIds = asaas_invoice_hosting_ids($invoiceId);
+        $cycle = asaas_get_cycle_from_billing_cycle($params['billingcycle'] ?? '');
         $existingSubscription = asaas_find_active_subscription($apiUrl, $apiKey, $invoiceId);
+        $subscriptionMatch = array();
+
         if ($existingSubscription) {
+            $subscriptionMatch = array(
+                'subscription' => $existingSubscription,
+                'payment' => asaas_find_subscription_payment($apiUrl, $apiKey, $existingSubscription->id, $dueDate, $amount),
+            );
+        } else {
+            $subscriptionMatch = asaas_find_subscription_for_invoice($apiUrl, $apiKey, $customerId, $invoiceId, $serviceIds, $amount, $dueDate, $cycle);
+        }
+
+        if (!empty($subscriptionMatch['error'])) {
+            logTransaction($params['name'], array('invoiceId' => $invoiceId, 'error' => $subscriptionMatch['error']), 'Erro Sincronização Assinatura Asaas');
+            return '<div class="alert alert-danger">' . htmlspecialchars($subscriptionMatch['error']) . '</div>';
+        }
+
+        if (!empty($subscriptionMatch['subscription'])) {
+            $existingSubscription = $subscriptionMatch['subscription'];
+            if (!asaas_save_subscription_for_services($serviceIds, $existingSubscription->id)) {
+                return '<div class="alert alert-danger">A assinatura existente foi localizada, mas não foi possível vinculá-la ao serviço no WHMCS. Nenhuma nova assinatura foi criada.</div>';
+            }
+
+            $existingPayment = $subscriptionMatch['payment'] ?? null;
+            if ($existingPayment) {
+                $paymentStatus = strtoupper((string) ($existingPayment->status ?? ''));
+                if (in_array($paymentStatus, array('RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'), true)) {
+                    return '<div class="alert alert-success" style="text-align:center;">A cobrança recorrente desta fatura já foi paga no Asaas.</div>';
+                }
+
+                if ((string) ($existingPayment->externalReference ?? '') !== (string) $invoiceId) {
+                    $updatedPayment = asaas_update_payment($apiUrl, $apiKey, (string) $existingPayment->id, array('externalReference' => (string) $invoiceId));
+                    if ($updatedPayment) {
+                        $existingPayment = $updatedPayment;
+                    } else {
+                        logTransaction($params['name'], array('invoiceId' => $invoiceId, 'paymentId' => $existingPayment->id), 'Aviso: não foi possível atualizar a referência da cobrança recorrente Asaas');
+                    }
+                }
+
+                if (!empty($existingPayment->invoiceUrl)) {
+                    return asaas_payment_button((string) $existingPayment->invoiceUrl, $autoPix ? 'Pagar Fatura (Pix)' : 'Pagar Fatura (Pix/Boleto/Cartão)');
+                }
+            }
+
             return '
                 <div style="text-align:center; margin-top:15px;">
                     <div class="alert alert-info" style="margin-bottom: 10px; text-align:left;">
                         <strong>Assinatura já ativa no Asaas.</strong>
                         <br>
+                        O Asaas já administra esta recorrência; nenhuma nova assinatura ou cobrança foi criada.
                         Próximo vencimento: ' . htmlspecialchars(date('d/m/Y', strtotime((string) ($existingSubscription->nextDueDate ?? $dueDate)))) . '.
                     </div>
                     <small>Processado via Asaas</small>
@@ -1031,7 +1235,7 @@ function asaas_link($params)
             'billingType' => $billingType,
             'value' => $amount,
             'nextDueDate' => $dueDate,
-            'cycle' => asaas_get_cycle_from_billing_cycle($params['billingcycle'] ?? ''),
+            'cycle' => $cycle,
             'description' => 'Assinatura WHMCS #' . $invoiceId,
             'externalReference' => $invoiceId,
             'interval' => 1,
@@ -1052,6 +1256,10 @@ function asaas_link($params)
 
         $subscriptionObj = json_decode($responseSubscription);
         if ($httpCodeSubscription >= 200 && $httpCodeSubscription < 300 && isset($subscriptionObj->id)) {
+            if (!asaas_save_subscription_for_services($serviceIds, $subscriptionObj->id)) {
+                return '<div class="alert alert-danger">A assinatura foi criada no Asaas, mas o WHMCS não conseguiu gravar o vínculo com o serviço. Verifique o serviço antes de tentar novamente.</div>';
+            }
+
             return '
                 <div style="text-align:center; margin-top:15px;">
                     <div class="alert alert-success" style="margin-bottom: 10px; text-align:left;">

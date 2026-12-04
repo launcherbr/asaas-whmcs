@@ -173,7 +173,8 @@ Outros eventos enviados pelo Asaas são aceitos e apenas registrados no log do g
 ### Assinatura e recorrência
 - o fluxo é tratado pelo gateway de forma específica
 - o ciclo de cobrança é mapeado conforme a configuração da assinatura no WHMCS
-- os status são sincronizados por webhook
+- o ID da assinatura Asaas é vinculado ao serviço WHMCS; nas faturas seguintes, o gateway reutiliza a assinatura e a cobrança recorrente já existente em vez de criar outra
+- pagamentos de assinatura são conciliados com a fatura WHMCS em aberto pelo serviço, vencimento e valor, e baixados pelo webhook
 
 ### Pix Automático
 - disponível em faturas com serviços de ciclo mensal, trimestral, semestral ou anual (um único ciclo por fatura); as demais seguem o fluxo comum
