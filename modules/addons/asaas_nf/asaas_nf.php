@@ -16,7 +16,7 @@ function asaas_nf_MetaData()
     return array(
         'DisplayName' => 'Asaas NF',
         'Description' => 'Módulo de emissão fiscal para WHMCS com integração ao Asaas.',
-        'Author' => 'HubApp',
+        'Author' => 'Launcher',
         'Version' => '1.0.0',
         'APIVersion' => '1.1',
         'Language' => 'english',
