@@ -17,7 +17,7 @@ function asaas_MetaData()
         'DisplayName' => 'Asaas - Pix/Boleto/Cartão',
         'APIVersion' => '2.0',
         'Description' => 'Receba via Pix, Boleto, Cartão e assinaturas recorrentes com baixa automática e gestão de clientes (API V3).',
-        'Author' => 'Launcher Tech',
+        'Author' => 'Launcher',
     );
 }
 
