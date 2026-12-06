@@ -18,7 +18,7 @@ function asaas_callback_MetaData()
         'DisplayName' => 'Asaas Callback',
         'APIVersion' => '2.0',
         'Description' => 'Webhook de sincronização de pagamentos e assinaturas do Asaas para WHMCS.',
-        'Author' => 'Launcher Tech',
+        'Author' => 'Launcher',
     );
 }
 
